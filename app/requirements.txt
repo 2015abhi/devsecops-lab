@@ -1,0 +1,8 @@
+# Your app's Python dependencies. Pinning exact versions (==) makes builds
+# reproducible. These particular versions are DELIBERATELY old and have known
+# CVEs, so your SCA gate (pip-audit) has something to flag. Bumping them to
+# current versions is the fix that turns the SCA job green.
+Flask==2.0.1
+Werkzeug==2.0.1
+requests==2.19.1
+urllib3==1.24.1
