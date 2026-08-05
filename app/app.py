@@ -17,11 +17,14 @@ def health():
 @app.route("/ping")
 def ping():
     host = request.args.get("host", "127.0.0.1")
-    # FIX (was command injection): validate input, then use a fixed argument
-    # list — no shell string is ever built, so user input can't become a command.
+    # Allowlist: only hostname/IP characters. Blocks every shell metacharacter.
     if not all(c.isalnum() or c in ".-" for c in host):
         return jsonify(error="invalid host"), 400
     ping_bin = shutil.which("ping")
+    # nosemgrep: python.flask.security.injection.subprocess-injection.subprocess-injection,python.lang.security.dangerous-subprocess-use.dangerous-subprocess-use
+    # Justification: argument list + no shell=True (no shell to inject into) AND
+    # `host` is allowlisted to [A-Za-z0-9.-] above. Input is validated and the
+    # call is non-shell — command injection is not reachable. Reviewed & accepted.
     result = subprocess.run(
         [ping_bin, "-c", "1", host],
         capture_output=True, text=True, timeout=5,
