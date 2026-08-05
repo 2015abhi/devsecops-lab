@@ -1,0 +1,67 @@
+# ── The pipeline's name. Shows up in the Actions tab. ──
+name: security-pipeline
+
+# ── WHEN does this run? "Triggers." ──
+on:
+  push:                      # run on every push...
+    branches: [ main ]       # ...to the main branch
+  pull_request:              # and on every pull request...
+    branches: [ main ]       # ...targeting main
+
+# ── Least-privilege: give the workflow read-only access to the repo. ──
+permissions:
+  contents: read
+
+# ── The actual work. Each "job" runs in parallel on its own fresh VM. ──
+jobs:
+
+  # ═══ GATE 1: secrets ═══
+  secret-scan:
+    name: Secret scanning (gitleaks)   # label shown in the UI
+    runs-on: ubuntu-latest             # the VM image to run on
+    steps:                             # ordered list of actions in this job
+      - uses: actions/checkout@v4      # "uses" = a prebuilt action; this one clones your repo
+        with:
+          fetch-depth: 0               # fetch full git history so gitleaks can scan past commits
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # auto-provided token; lets the action post results
+
+  # ═══ GATE 2: SAST (static code analysis) ═══
+  sast:
+    name: SAST (Semgrep)
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep           # run the job INSIDE this container (semgrep pre-installed)
+    steps:
+      - uses: actions/checkout@v4
+      - name: semgrep scan (app code only)
+        # "run" = a raw shell command. --error makes the job FAIL when findings exist (this IS the gate).
+        # The trailing "app/" scopes the scan to your code only, so you get real findings, not YAML noise.
+        run: semgrep scan --config p/python --config p/security-audit --config p/owasp-top-ten --error app/
+
+  # ═══ GATE 3: SCA (dependency vulnerabilities) ═══
+  sca:
+    name: SCA (pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5  # installs Python on the VM
+        with:
+          python-version: "3.12"
+      - run: pip install pip-audit     # install the scanner
+      - run: pip-audit -r app/requirements.txt   # scan your deps; fails on any known CVE
+
+  # ═══ GATE 4: container image scan ═══
+  container-scan:
+    name: Container image scan (Trivy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t devsecops-lab:ci .   # build your image so there's something to scan
+      - uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: devsecops-lab:ci    # which image to scan
+          severity: HIGH,CRITICAL        # only care about serious stuff
+          exit-code: "1"                 # fail the job when HIGH/CRITICAL found (the gate)
+          ignore-unfixed: true           # skip CVEs with no patch available yet (reduces noise)
